@@ -1,15 +1,23 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter, FontFeature;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import 'glass.dart';
 import 'labels.dart';
 import 'playback.dart';
+import 'press_scale.dart';
 import 'quality.dart';
+import 'seek_feedback.dart';
 import 'source.dart';
 import 'style.dart';
+
+typedef ThumbnailBuilder = Widget? Function(
+  BuildContext context,
+  Duration position,
+);
 
 class PlayerControls extends StatefulWidget {
   const PlayerControls({
@@ -20,6 +28,7 @@ class PlayerControls extends StatefulWidget {
     required this.onQuality,
     required this.labels,
     required this.style,
+    required this.thumbnailBuilder,
     required this.accent,
     required this.glass,
     required this.fullscreen,
@@ -31,6 +40,7 @@ class PlayerControls extends StatefulWidget {
   final ValueChanged<SmartVideoQuality> onQuality;
   final SmartVideoLabels labels;
   final SmartVideoStyle style;
+  final ThumbnailBuilder? thumbnailBuilder;
   final Color accent;
   final bool glass;
   final bool fullscreen;
@@ -45,7 +55,17 @@ class _PlayerControlsState extends State<PlayerControls> {
   late final VideoPlayerController _video;
   Timer? _timer;
   bool _shown = true, _menu = false, _accessible = false, _playing = false;
+  // Shown instead of the real position while dragging and until the player
+  // has finished seeking there.
   double? _scrub;
+  bool _dragging = false;
+  final _sliderKey = GlobalKey();
+  Rect _sliderRect = Rect.zero;
+
+  // Double tap on the left or right of the video. -1 is the physical left.
+  Timer? _tapTimer, _burstTimer;
+  int _tapSide = 0, _burstSide = 1, _burstSeconds = 0;
+  Duration _burstTarget = Duration.zero;
   SmartVideoLabels get l => widget.labels;
   SmartVideoStyle get style => widget.style;
   Playback get session => widget.session;
@@ -81,7 +101,7 @@ class _PlayerControlsState extends State<PlayerControls> {
 
   void _delayHide() {
     _timer?.cancel();
-    if (!_playing || _accessible || _menu || _scrub != null) return;
+    if (!_playing || _accessible || _menu || _dragging) return;
     _timer = Timer(const Duration(seconds: 3), () {
       if (mounted) setState(() => _shown = false);
     });
@@ -92,8 +112,55 @@ class _PlayerControlsState extends State<PlayerControls> {
     _delayHide();
   }
 
-  void _tapSurface() {
+  void _tapUp(TapUpDetails details) {
     _focus.requestFocus();
+    final side = _sideAt(details.localPosition.dx);
+    final waiting = _tapTimer?.isActive ?? false;
+    _tapTimer?.cancel();
+    if (side == 0) {
+      _tapSurface();
+    } else if ((waiting && side == _tapSide) ||
+        (_burstSeconds > 0 && side == _burstSide)) {
+      _seekBurst(side);
+    } else {
+      // Wait for a possible second tap before acting on the first.
+      _tapSide = side;
+      _tapTimer = Timer(kDoubleTapTimeout, _tapSurface);
+    }
+  }
+
+  int _sideAt(double x) {
+    final width = context.size?.width ?? 0;
+    if (width < 210 || _video.value.duration <= Duration.zero) return 0;
+    if (x < width * .35) return -1;
+    return x > width * .65 ? 1 : 0;
+  }
+
+  bool _isForward(int side) =>
+      (side > 0) == (Directionality.of(context) == TextDirection.ltr);
+
+  void _seekBurst(int side) {
+    if (_burstSeconds == 0) _burstTarget = _video.value.position;
+    final end = _video.value.duration;
+    final next = _burstTarget + Duration(seconds: _isForward(side) ? 10 : -10);
+    _burstTarget = next < Duration.zero
+        ? Duration.zero
+        : next > end
+        ? end
+        : next;
+    unawaited(session.seek(_burstTarget));
+    setState(() {
+      _burstSide = side;
+      _burstSeconds += 10;
+    });
+    _burstTimer?.cancel();
+    _burstTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _burstSeconds = 0);
+    });
+  }
+
+  void _tapSurface() {
+    if (!mounted) return;
     if (!_playing) {
       session.toggle();
     } else if (_shown && !_accessible) {
@@ -105,6 +172,7 @@ class _PlayerControlsState extends State<PlayerControls> {
   }
 
   void _action(VoidCallback command) {
+    _tapTimer?.cancel();
     _reveal();
     command();
   }
@@ -118,6 +186,8 @@ class _PlayerControlsState extends State<PlayerControls> {
   @override
   void dispose() {
     _timer?.cancel();
+    _tapTimer?.cancel();
+    _burstTimer?.cancel();
     _video.removeListener(_playState);
     _focus.dispose();
     super.dispose();
@@ -159,8 +229,13 @@ class _PlayerControlsState extends State<PlayerControls> {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     excludeFromSemantics: true,
-                    onTap: _tapSurface,
+                    onTapUp: _tapUp,
                   ),
+                ),
+                SeekFeedback(
+                  right: _burstSide > 0,
+                  forward: _isForward(_burstSide),
+                  seconds: _burstSeconds,
                 ),
                 IgnorePointer(
                   ignoring: !_shown,
@@ -238,37 +313,127 @@ class _PlayerControlsState extends State<PlayerControls> {
               alignment: small
                   ? Alignment.center
                   : Alignment(0, h < 200 ? -.31 : -.06),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!small && v.duration > Duration.zero) ...[
-                    _button(
-                      Icons.replay_10_rounded,
-                      l.back,
-                      () => session.skip(-10),
-                      size: 28,
-                    ),
-                    SizedBox(width: w >= 520 ? 24 : 10),
+              child: _hideWhileDragging(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!small && v.duration > Duration.zero) ...[
+                      _button(
+                        Icons.replay_10_rounded,
+                        l.back,
+                        () => session.skip(-10),
+                        size: 28,
+                      ),
+                      SizedBox(width: w >= 520 ? 24 : 10),
+                    ],
+                    play,
+                    if (!small && v.duration > Duration.zero) ...[
+                      SizedBox(width: w >= 520 ? 24 : 10),
+                      _button(
+                        Icons.forward_10_rounded,
+                        l.forward,
+                        () => session.skip(10),
+                        size: 28,
+                      ),
+                    ],
+                    if (small && w >= 112) _fullscreenButton(),
                   ],
-                  play,
-                  if (!small && v.duration > Duration.zero) ...[
-                    SizedBox(width: w >= 520 ? 24 : 10),
-                    _button(
-                      Icons.forward_10_rounded,
-                      l.forward,
-                      () => session.skip(10),
-                      size: 28,
-                    ),
-                  ],
-                  if (small && w >= 112) _fullscreenButton(),
-                ],
+                ),
               ),
             ),
             if (!small)
               Align(alignment: Alignment.bottomCenter, child: _bar(v, w, h)),
+            if (_dragging) _scrubPreview(w),
           ],
         );
       },
+    );
+  }
+
+  Widget _hideWhileDragging(Widget child) => AnimatedOpacity(
+    opacity: _dragging ? 0 : 1,
+    duration: _motion(120),
+    child: child,
+  );
+
+  Duration _motion(int milliseconds) => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : Duration(milliseconds: milliseconds);
+
+  /// Time, and a picture when there is one, above the seek handle.
+  Widget _scrubPreview(double w) {
+    final total = _video.value.duration.inMilliseconds;
+    final scrub = _scrub;
+    if (scrub == null || total <= 0) return const SizedBox.shrink();
+    final position = Duration(milliseconds: scrub.round());
+    final width = w >= 520 ? 160.0 : 120.0;
+    final height = width * 9 / 16;
+    final roomy = _sliderRect.top > height + 40;
+    final picture = roomy
+        ? widget.thumbnailBuilder?.call(context, position)
+        : null;
+    final track = _sliderRect.deflate(12);
+    var progress = scrub / total;
+    if (Directionality.of(context) == TextDirection.rtl) {
+      progress = 1 - progress;
+    }
+    final center = track.left + track.width * progress;
+    return Positioned(
+      left: (center - width / 2).clamp(6.0, w - width - 6),
+      top: 0,
+      width: width,
+      height: _sliderRect.top + 4,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (picture != null)
+                Container(
+                  height: height,
+                  clipBehavior: Clip.antiAlias,
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white70, width: 1.2),
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black54, blurRadius: 14),
+                    ],
+                  ),
+                  child: SizedBox.expand(child: picture),
+                ),
+              const SizedBox(height: 4),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xd90e0f11),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    formatTime(position),
+                    textDirection: TextDirection.ltr,
+                    textScaler: MediaQuery.textScalerOf(context)
+                        .clamp(maxScaleFactor: 1.4),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -281,13 +446,15 @@ class _PlayerControlsState extends State<PlayerControls> {
   }) {
     final foreground =
         color ?? (_highContrast ? Colors.white : style.foreground);
-    return IconButton(
-      constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-      iconSize: size,
-      color: foreground,
-      tooltip: label,
-      onPressed: () => _action(onTap),
-      icon: Icon(icon, shadows: _shadows(foreground)),
+    return SmartPressScale(
+      child: IconButton(
+        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+        iconSize: size,
+        color: foreground,
+        tooltip: label,
+        onPressed: () => _action(onTap),
+        icon: Icon(icon, shadows: _shadows(foreground)),
+      ),
     );
   }
 
@@ -307,8 +474,12 @@ class _PlayerControlsState extends State<PlayerControls> {
   );
 
   // Fill colors become translucent only when there is a blur behind them.
-  Color _surface(Color color) =>
-      _blur && color.a > .47 ? color.withValues(alpha: .47) : color;
+  Color _surface(Color color) {
+    // Light surfaces carry dark icons, which need more of the fill to be
+    // readable over a dark video.
+    final limit = color.computeLuminance() > .4 ? .78 : .42;
+    return _blur && color.a > limit ? color.withValues(alpha: limit) : color;
+  }
 
   Widget _bar(VideoPlayerValue v, double w, double h) {
     final floating = style.floatingToolbar;
@@ -332,18 +503,15 @@ class _PlayerControlsState extends State<PlayerControls> {
       ),
     );
     if (_blur && style.toolbarColor.a > 0) {
-      bar = ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-          child: bar,
-        ),
-      );
+      bar = GlassSurface(radius: radius, child: bar);
     }
-    if (!floating) return bar;
-    return Padding(
+    return AnimatedPadding(
+      duration: _motion(250),
+      curve: Curves.easeInOut,
       // Short players have no room to lift the bar below the play button.
-      padding: EdgeInsets.fromLTRB(side, 0, side, h >= 200 ? 10 : 1),
+      padding: floating
+          ? EdgeInsets.fromLTRB(side, 0, side, h >= 200 ? 10 : 1)
+          : EdgeInsets.zero,
       child: bar,
     );
   }
@@ -368,10 +536,13 @@ class _PlayerControlsState extends State<PlayerControls> {
         borderRadius: radius,
         color: contrast ? Colors.black : _surface(style.playColor),
         gradient: contrast ? null : style.playGradient,
-        border: Border.all(
-          color: contrast ? Colors.white : style.playBorder,
-          width: 1.3,
-        ),
+        // Glass draws its own rim.
+        border: _blur
+            ? null
+            : Border.all(
+                color: contrast ? Colors.white : style.playBorder,
+                width: 1.3,
+              ),
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -381,31 +552,41 @@ class _PlayerControlsState extends State<PlayerControls> {
           color: foreground,
           tooltip: tooltip,
           iconSize: diameter * .58,
-          icon: Icon(
-            icon,
-            shadows: !contrast && style.playColor.a < .5
-                ? _shadows(foreground)
-                : null,
+          icon: AnimatedSwitcher(
+            duration: _motion(180),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween(begin: .6, end: 1.0).animate(animation),
+                child: child,
+              ),
+            ),
+            child: Icon(
+              icon,
+              key: ValueKey(icon),
+              shadows: !contrast && (_blur || style.playColor.a < .5)
+                  ? _shadows(foreground)
+                  : null,
+            ),
           ),
         ),
       ),
     );
     if (_blur) {
-      button = BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-        child: button,
-      );
+      button = GlassSurface(radius: radius, child: button);
     }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: glow == null
-            ? null
-            : [BoxShadow(color: glow, blurRadius: 18, spreadRadius: 1)],
-      ),
-      child: SizedBox.square(
-        dimension: diameter,
-        child: ClipRRect(borderRadius: radius, child: button),
+    return SmartPressScale(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: glow == null
+              ? null
+              : [BoxShadow(color: glow, blurRadius: 18, spreadRadius: 1)],
+        ),
+        child: SizedBox.square(
+          dimension: diameter,
+          child: ClipRRect(borderRadius: radius, child: button),
+        ),
       ),
     );
   }
@@ -425,6 +606,11 @@ class _PlayerControlsState extends State<PlayerControls> {
         width >=
         250 + qualityWidth + (v.duration.inHours > 0 ? 70 : 42) * scale;
     final muted = v.volume == 0;
+    var buffered = time;
+    for (final range in v.buffered) {
+      final end = range.end.inMilliseconds.toDouble();
+      if (range.start.inMilliseconds <= time && end > buffered) buffered = end;
+    }
     return Row(
       children: [
         _button(
@@ -459,6 +645,9 @@ class _PlayerControlsState extends State<PlayerControls> {
                       ? const RectangularSliderTrackShape()
                       : const RoundedRectSliderTrackShape(),
                   activeTrackColor: widget.accent,
+                  secondaryActiveTrackColor: widget.accent.withValues(
+                    alpha: .32,
+                  ),
                   thumbColor: widget.accent,
                   inactiveTrackColor: _highContrast
                       ? Colors.white38
@@ -472,25 +661,25 @@ class _PlayerControlsState extends State<PlayerControls> {
                     overlayRadius: 14,
                   ),
                 ),
-                child: Slider(
-                  value: time,
-                  max: total.toDouble(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 18,
+                // Playback reports its position in steps. Glide between them.
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: time),
+                  duration: _scrub == null ? _motion(120) : Duration.zero,
+                  builder: (context, glide, _) => Slider(
+                    key: _sliderKey,
+                    value: (_scrub ?? glide).clamp(0, total).toDouble(),
+                    secondaryTrackValue: buffered.clamp(0, total).toDouble(),
+                    max: total.toDouble(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 18,
+                    ),
+                    semanticFormatterCallback: (value) =>
+                        formatTime(Duration(milliseconds: value.round())),
+                    onChangeStart: _dragStart,
+                    onChanged: (value) => setState(() => _scrub = value),
+                    onChangeEnd: _dragEnd,
                   ),
-                  semanticFormatterCallback: (value) =>
-                      formatTime(Duration(milliseconds: value.round())),
-                  onChangeStart: (value) {
-                    _timer?.cancel();
-                    _scrub = value;
-                  },
-                  onChanged: (value) => setState(() => _scrub = value),
-                  onChangeEnd: (value) {
-                    setState(() => _scrub = null);
-                    session.seek(Duration(milliseconds: value.round()));
-                    _delayHide();
-                  },
                 ),
               ),
             ),
@@ -502,6 +691,33 @@ class _PlayerControlsState extends State<PlayerControls> {
         _fullscreenButton(_barForeground),
       ],
     );
+  }
+
+  void _dragStart(double value) {
+    _timer?.cancel();
+    final slider = _sliderKey.currentContext?.findRenderObject() as RenderBox?;
+    final controls = context.findRenderObject() as RenderBox?;
+    if (slider != null && controls != null) {
+      _sliderRect =
+          slider.localToGlobal(Offset.zero, ancestor: controls) & slider.size;
+    }
+    setState(() {
+      _dragging = true;
+      _scrub = value;
+    });
+  }
+
+  Future<void> _dragEnd(double value) async {
+    setState(() {
+      _dragging = false;
+      _scrub = value;
+    });
+    _delayHide();
+    await session.seek(Duration(milliseconds: value.round()));
+    // A newer drag keeps its own position.
+    if (mounted && !_dragging && _scrub == value) {
+      setState(() => _scrub = null);
+    }
   }
 
   Widget _speedMenu(double speed, double scale) {

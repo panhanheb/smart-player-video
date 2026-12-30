@@ -7,9 +7,13 @@ import 'package:video_player/video_player.dart';
 import 'controls.dart';
 import 'labels.dart';
 import 'playback.dart';
+import 'press_scale.dart';
 import 'quality.dart';
 import 'source.dart';
 import 'style.dart';
+
+/// Builds a small preview picture for a position in the video.
+typedef SmartVideoThumbnailBuilder = ThumbnailBuilder;
 
 /// Self-contained Flutter video player. Provide a bounded width or height.
 /// The player owns and disposes the video controller.
@@ -28,6 +32,7 @@ class SmartVideoPlayer extends StatefulWidget {
     this.aspectRatio,
     this.alignment = Alignment.center,
     this.labels = const SmartVideoLabels(),
+    this.thumbnailBuilder,
     this.onQualityChanged,
     this.onReady,
     this.onCompleted,
@@ -82,6 +87,11 @@ class SmartVideoPlayer extends StatefulWidget {
   /// again with the new controller after a quality change.
   final ValueChanged<VideoPlayerController>? onReady;
 
+  /// Picture shown above the seek bar while scrubbing. The video plugin cannot
+  /// extract frames, so supply them from your own images. Without a builder,
+  /// or when it returns null, only the time is shown.
+  final SmartVideoThumbnailBuilder? thumbnailBuilder;
+
   /// Called when the viewer picks another quality, and again if the player
   /// has to return to the previous one.
   final ValueChanged<SmartVideoQuality>? onQualityChanged;
@@ -96,7 +106,15 @@ class SmartVideoPlayer extends StatefulWidget {
   State<SmartVideoPlayer> createState() => _SmartVideoPlayerState();
 }
 
-class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
+class _StyleTween extends Tween<SmartVideoStyle> {
+  _StyleTween({super.end});
+
+  @override
+  SmartVideoStyle lerp(double t) => SmartVideoStyle.lerp(begin!, end!, t);
+}
+
+class _SmartVideoPlayerState extends State<SmartVideoPlayer>
+    with SingleTickerProviderStateMixin {
   late Playback _session;
   // Quality chosen by the viewer. Null plays widget.source.
   SmartVideoSource? _chosen;
@@ -109,10 +127,19 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
   final _videoKey = GlobalKey();
   LocalHistoryEntry? _back;
   bool _fullscreen = false;
+  // Stays true until the closing transition has finished.
+  bool _inOverlay = false;
+  final _slotKey = GlobalKey();
+  RelativeRect _inline = RelativeRect.fill;
+  late final AnimationController _expand;
 
   @override
   void initState() {
     super.initState();
+    _expand = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    )..addStatusListener(_expandStatus);
     _open();
   }
 
@@ -210,6 +237,19 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
     }
   }
 
+  bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
+
+  /// Position of the inline player, the start and end of the transition.
+  void _measure() {
+    final box = _slotKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()
+            as RenderBox?;
+    if (box == null || overlay == null || !box.hasSize) return;
+    final rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+    _inline = RelativeRect.fromRect(rect, Offset.zero & overlay.size);
+  }
+
   void _toggleFullscreen() {
     if (_fullscreen) {
       final entry = _back;
@@ -228,21 +268,44 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
       );
       route.addLocalHistoryEntry(_back!);
     }
-    setState(() => _fullscreen = true);
+    _measure();
+    setState(() => _fullscreen = _inOverlay = true);
     _overlay.show();
+    if (_reduceMotion) {
+      _expand.value = 1;
+    } else {
+      _expand.forward();
+    }
   }
 
   void _close() {
     _back = null;
     if (!mounted || !_fullscreen) return;
-    _overlay.hide();
+    _measure();
     setState(() => _fullscreen = false);
+    if (_reduceMotion || _expand.isDismissed) {
+      _expand.value = 0;
+      _leaveOverlay();
+    } else {
+      _expand.reverse();
+    }
+  }
+
+  void _expandStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) _leaveOverlay();
+  }
+
+  void _leaveOverlay() {
+    if (!mounted || _fullscreen || !_inOverlay) return;
+    _overlay.hide();
+    setState(() => _inOverlay = false);
   }
 
   @override
   void dispose() {
     _fullscreen = false;
     _back?.remove();
+    _expand.dispose();
     _noticeTimer?.cancel();
     _session.dispose();
     super.dispose();
@@ -250,74 +313,133 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    // Only the look is animated. The controller and position are untouched.
+    return TweenAnimationBuilder<SmartVideoStyle>(
+      tween: _StyleTween(end: widget.style),
+      duration: _reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 250),
+      curve: Curves.easeInOut,
+      builder: (context, style, _) => _buildPlayer(style),
+    );
+  }
+
+  Widget _buildPlayer(SmartVideoStyle style) {
     final ratio =
         widget.aspectRatio ??
         (_session.ready ? _session.controller.value.aspectRatio : 16 / 9);
+    final radius = widget.borderRadius ?? style.borderRadius;
     return OverlayPortal(
       controller: _overlay,
       overlayLocation: OverlayChildLocation.rootOverlay,
-      overlayChildBuilder: (context) => Positioned.fill(
-        child: Material(
-          color: Colors.black,
-          child: SafeArea(
-            child: CallbackShortcuts(
-              bindings: {
-                const SingleActivator(LogicalKeyboardKey.escape):
-                    _toggleFullscreen,
-              },
-              child: FocusScope(autofocus: true, child: _stage()),
-            ),
-          ),
-        ),
-      ),
+      overlayChildBuilder: (context) =>
+          Positioned.fill(child: _fullscreenView(context, style, radius)),
       child: AspectRatio(
+        key: _slotKey,
         aspectRatio: ratio,
         child: ClipRRect(
-          borderRadius: widget.borderRadius ?? widget.style.borderRadius,
-          child: _fullscreen ? const ColoredBox(color: Colors.black) : _stage(),
+          borderRadius: radius,
+          child: _inOverlay
+              ? const ColoredBox(color: Colors.black)
+              : _stage(style),
         ),
       ),
     );
   }
 
-  Widget _stage() {
+  Widget _fullscreenView(
+    BuildContext context,
+    SmartVideoStyle style,
+    BorderRadius radius,
+  ) {
+    // An enclosing SafeArea removes the insets that fullscreen still needs.
+    final insets = MediaQueryData.fromView(View.of(context)).padding;
+    return AnimatedBuilder(
+      animation: _expand,
+      builder: (context, child) {
+        final t = Curves.easeInOutCubic.transform(_expand.value);
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: ColoredBox(color: Colors.black.withValues(alpha: t)),
+            ),
+            Positioned.fromRelativeRect(
+              rect: RelativeRect.lerp(_inline, RelativeRect.fill, t)!,
+              child: ClipRRect(
+                borderRadius: BorderRadius.lerp(radius, BorderRadius.zero, t)!,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Padding(padding: insets * t, child: child),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): _toggleFullscreen,
+        },
+        child: FocusScope(autofocus: true, child: _stage(style)),
+      ),
+    );
+  }
+
+  Widget _errorView(SmartVideoLabels l, Color accent) {
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(accent) == Brightness.light
+        ? const Color(0xff0e0f11)
+        : Colors.white;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.videocam_off_rounded,
+              color: Colors.white70,
+              size: 30,
+            ),
+            const SizedBox(height: 8),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                l.error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SmartPressScale(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: onAccent,
+                  minimumSize: const Size(88, 48),
+                ),
+                onPressed: _retry,
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(l.retry),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stage(SmartVideoStyle style) {
     final l = widget.labels;
     final session = _session;
-    final accent = widget.accentColor ?? widget.style.accent;
+    final accent = widget.accentColor ?? style.accent;
     return Material(
       color: Colors.black,
       child: Stack(
         fit: StackFit.expand,
         children: [
           if (session.failed)
-            Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        l.error,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(88, 48),
-                      ),
-                      onPressed: _retry,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: Text(l.retry),
-                    ),
-                  ],
-                ),
-              ),
-            )
+            _errorView(l, accent)
           else if (!session.ready)
             Center(
               child: CircularProgressIndicator(
@@ -341,7 +463,8 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
               source: _source,
               onQuality: _selectQuality,
               labels: l,
-              style: widget.style,
+              style: style,
+              thumbnailBuilder: widget.thumbnailBuilder,
               accent: accent,
               glass: widget.glass ?? widget.style.glass,
               fullscreen: _fullscreen,

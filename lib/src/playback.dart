@@ -147,7 +147,7 @@ class Playback extends ChangeNotifier {
   void toggle() =>
       unawaited(run((c) => c.value.isPlaying ? c.pause() : c.play()));
 
-  void seek(Duration target) {
+  Future<void> seek(Duration target) async {
     if (!ready || controller.value.duration <= Duration.zero) return;
     final end = controller.value.duration;
     final bounded = target < Duration.zero
@@ -155,11 +155,12 @@ class Playback extends ChangeNotifier {
         : target > end
         ? end
         : target;
-    unawaited(run((c) => c.seekTo(bounded)));
+    await run((c) => c.seekTo(bounded));
   }
 
   void skip(int seconds) {
-    if (ready) seek(controller.value.position + Duration(seconds: seconds));
+    if (!ready) return;
+    unawaited(seek(controller.value.position + Duration(seconds: seconds)));
   }
 
   void mute() => unawaited(run((c) => c.setVolume(c.value.volume > 0 ? 0 : 1)));

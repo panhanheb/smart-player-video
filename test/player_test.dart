@@ -85,10 +85,12 @@ Future<void> mount(
   bool loop = false,
   bool auto = false,
   bool muted = false,
-  bool khmer = false,
+  SmartVideoLabels labels = const SmartVideoLabels(),
   bool accessible = false,
   bool rtl = false,
   bool contrast = false,
+  bool reduce = false,
+  SmartVideoThumbnailBuilder? thumbnailBuilder,
   SmartVideoStyle style = SmartVideoStyle.classic,
   bool? glass = true,
   double? aspectRatio,
@@ -107,6 +109,7 @@ Future<void> mount(
               textScaler: TextScaler.linear(scale),
               size: Size(width, 800),
               highContrast: contrast,
+              disableAnimations: reduce,
               accessibleNavigation: accessible,
             ),
             child: Directionality(
@@ -118,6 +121,7 @@ Future<void> mount(
                   qualities: qualities,
                   onQualityChanged: onQualityChanged,
                   style: style,
+                  thumbnailBuilder: thumbnailBuilder,
                   aspectRatio: aspectRatio,
                   alignment: alignment,
                   glass: glass,
@@ -125,9 +129,7 @@ Future<void> mount(
                   startMuted: muted,
                   autoPlay: auto,
                   looping: loop,
-                  labels: khmer
-                      ? SmartVideoLabels.khmer
-                      : const SmartVideoLabels(),
+                  labels: labels,
                   onReady: onReady,
                   onCompleted: onCompleted,
                   onError: onError,
@@ -413,17 +415,25 @@ void main() {
     },
   );
 
-  testWidgets('narrow through wide layouts, large text, Khmer and RTL', (
-    tester,
-  ) async {
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.binding.setSurfaceSize(const Size(1500, 900));
-    for (final width in <double>[160, 210, 240, 320, 390, 600, 1024, 1440]) {
-      await mount(tester, width: width, scale: 2.2, khmer: true, rtl: true);
-      expect(find.byTooltip(SmartVideoLabels.khmer.play), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    }
-  });
+  testWidgets(
+    'narrow through wide layouts, large text, custom labels and RTL',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1500, 900));
+      const labels = SmartVideoLabels(play: 'Start the video');
+      for (final width in <double>[160, 210, 240, 320, 390, 600, 1024, 1440]) {
+        await mount(
+          tester,
+          width: width,
+          scale: 2.2,
+          labels: labels,
+          rtl: true,
+        );
+        expect(find.byTooltip(labels.play), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets('buffering while playing preserves pause and exits cleanly', (
     tester,
@@ -462,7 +472,7 @@ void main() {
       await tester.tapAt(
         tester.getTopLeft(find.byType(SmartVideoPlayer)) + const Offset(24, 24),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
       expect(platform.playing, isFalse);
@@ -732,8 +742,161 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(400, 800));
     await mount(tester, alignment: Alignment.topCenter);
     await tap(tester, 'Fullscreen');
+    await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(VideoPlayer)).top, 0);
     await mount(tester, alignment: Alignment.bottomCenter);
     expect(tester.getRect(find.byType(VideoPlayer)).bottom, 800);
+  });
+
+  group('motion', () {
+    testWidgets('changing style blends for 250 ms and keeps playback', (
+      tester,
+    ) async {
+      Color? track() =>
+          SliderTheme.of(tester.element(find.byType(Slider))).activeTrackColor;
+      await mount(tester, glass: null);
+      await tap(tester, 'Forward 10 seconds');
+      await tap(tester, 'Play');
+      final video = tester.element(find.byType(VideoPlayer));
+      for (final style in SmartVideoStyle.values.skip(1)) {
+        final before = track();
+        await mount(tester, style: style, glass: null);
+        await tester.pump(const Duration(milliseconds: 125));
+        if (before != style.accent) {
+          expect(track(), isNot(before));
+          expect(track(), isNot(style.accent));
+        }
+        await tester.pump(const Duration(milliseconds: 130));
+        expect(track(), style.accent);
+        expect(tester.takeException(), isNull);
+      }
+      expect(tester.element(find.byType(VideoPlayer)), same(video));
+      expect(platform.sources, hasLength(1));
+      expect(platform.position.inSeconds, 10);
+      expect(platform.playing, isTrue);
+      await tap(tester, 'Pause');
+    });
+
+    testWidgets('play and pause icons cross over in 180 ms', (tester) async {
+      await mount(tester);
+      await tap(tester, 'Play');
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+      await tap(tester, 'Pause');
+    });
+
+    testWidgets('buttons shrink while pressed unless motion is reduced', (
+      tester,
+    ) async {
+      for (final (reduce, expected) in [(false, .96), (true, 1.0)]) {
+        await mount(tester, reduce: reduce);
+        final button = find.byTooltip('Play');
+        final press = await tester.startGesture(tester.getCenter(button));
+        await tester.pump();
+        final scale = tester.widget<AnimatedScale>(
+          find.ancestor(of: button, matching: find.byType(AnimatedScale)).first,
+        );
+        expect(scale.scale, expected);
+        await press.cancel();
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    });
+
+    testWidgets('fullscreen grows from the player, or jumps when reduced', (
+      tester,
+    ) async {
+      await mount(tester);
+      final inline = tester.getSize(find.byType(VideoPlayer)).width;
+      await tap(tester, 'Fullscreen');
+      await tester.pump(const Duration(milliseconds: 140));
+      final midway = tester.getSize(find.byType(VideoPlayer)).width;
+      await tester.pumpAndSettle();
+      final full = tester.getSize(find.byType(VideoPlayer)).width;
+      expect(midway, inExclusiveRange(inline, full));
+      expect(full, 800);
+      // Reopening while the player is still shrinking.
+      await tap(tester, 'Exit fullscreen');
+      await tester.pump(const Duration(milliseconds: 60));
+      await tap(tester, 'Fullscreen');
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(VideoPlayer)).width, 800);
+      await tap(tester, 'Exit fullscreen');
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(VideoPlayer)).width, inline);
+      await mount(tester, reduce: true);
+      await tap(tester, 'Fullscreen');
+      expect(tester.getSize(find.byType(VideoPlayer)).width, 800);
+      await tap(tester, 'Exit fullscreen');
+      expect(tester.getSize(find.byType(VideoPlayer)).width, inline);
+      expect(platform.sources, hasLength(1));
+    });
+  });
+
+  testWidgets('double tapping a side seeks without pausing', (tester) async {
+    await mount(tester, auto: true);
+    final box = tester.getRect(find.byType(SmartVideoPlayer));
+    final right = Offset(box.right - 30, box.top + 40);
+    final left = Offset(box.left + 30, box.top + 40);
+    Future<void> tapAt(Offset point) async {
+      await tester.tapAt(point);
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    await tapAt(right);
+    expect(platform.position, Duration.zero);
+    await tapAt(right);
+    expect(platform.position.inSeconds, 10);
+    expect(find.text('+10'), findsOneWidget);
+    await tapAt(right);
+    expect(platform.position.inSeconds, 20);
+    expect(find.text('+20'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('+20'), findsNothing);
+    await tapAt(left);
+    await tapAt(left);
+    expect(platform.position.inSeconds, 10);
+    expect(find.text('−10'), findsOneWidget);
+    expect(platform.playing, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    await tap(tester, 'Pause');
+    // A single tap on a side still works after the double tap wait.
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(platform.playing, isFalse);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(platform.playing, isTrue);
+    await tap(tester, 'Pause');
+  });
+
+  testWidgets('scrubbing previews a picture and the time', (tester) async {
+    final asked = <Duration>[];
+    Widget picture(BuildContext context, Duration position) {
+      asked.add(position);
+      return const ColoredBox(color: Colors.pink, key: Key('preview'));
+    }
+
+    await mount(tester, width: 600, thumbnailBuilder: picture);
+    final slider = tester.getRect(find.byType(Slider));
+    final drag = await tester.startGesture(slider.center);
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final preview = tester.getRect(find.byKey(const Key('preview')));
+    expect(asked.last.inSeconds, greaterThan(17));
+    expect(preview.bottom, lessThan(slider.center.dy));
+    expect(platform.position, Duration.zero);
+    await drag.moveBy(const Offset(900, 0));
+    await tester.pump();
+    final edge = tester.getRect(find.byKey(const Key('preview')));
+    final player = tester.getRect(find.byType(SmartVideoPlayer));
+    expect(edge.right, lessThanOrEqualTo(player.right));
+    await drag.up();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('preview')), findsNothing);
+    expect(platform.position, platform.duration);
   });
 }

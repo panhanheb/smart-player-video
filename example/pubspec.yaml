@@ -15,7 +15,15 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
+  video_player_platform_interface: ^6.9.0
 flutter:
   uses-material-design: true
   assets:
     - assets/golden_hour.mp4
+    - assets/golden_hour_poster.jpg
+    - assets/golden_hour_frames.jpg
+    - assets/fonts/Inter-OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf

@@ -15,3 +15,4 @@ example/.idea/
 *.iml
 tool/
 RELEASING.md
+VALIDATION.md
