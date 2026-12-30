@@ -26,6 +26,7 @@ class SmartVideoPlayer extends StatefulWidget {
     this.accentColor,
     this.borderRadius,
     this.aspectRatio,
+    this.alignment = Alignment.center,
     this.labels = const SmartVideoLabels(),
     this.onQualityChanged,
     this.onReady,
@@ -68,6 +69,10 @@ class SmartVideoPlayer extends StatefulWidget {
 
   /// Optional fixed viewport ratio. By default follows the video after loading.
   final double? aspectRatio;
+
+  /// Where the video sits when the player is wider or taller than the video,
+  /// both inline and in fullscreen. The rest of the player stays black.
+  final AlignmentGeometry alignment;
 
   /// Player messages, buttons and accessible names.
   final SmartVideoLabels labels;
@@ -322,7 +327,8 @@ class _SmartVideoPlayerState extends State<SmartVideoPlayer> {
               ),
             )
           else ...[
-            Center(
+            Align(
+              alignment: widget.alignment,
               child: AspectRatio(
                 aspectRatio: session.controller.value.aspectRatio,
                 child: VideoPlayer(session.controller, key: _videoKey),

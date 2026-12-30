@@ -91,6 +91,8 @@ Future<void> mount(
   bool contrast = false,
   SmartVideoStyle style = SmartVideoStyle.classic,
   bool? glass = true,
+  double? aspectRatio,
+  AlignmentGeometry alignment = Alignment.center,
   Color? accentColor,
   ValueChanged<VideoPlayerController>? onReady,
   VoidCallback? onCompleted,
@@ -116,6 +118,8 @@ Future<void> mount(
                   qualities: qualities,
                   onQualityChanged: onQualityChanged,
                   style: style,
+                  aspectRatio: aspectRatio,
+                  alignment: alignment,
                   glass: glass,
                   accentColor: accentColor,
                   startMuted: muted,
@@ -677,5 +681,59 @@ void main() {
         }
       }
     });
+  });
+
+  testWidgets('video alignment moves the picture inside the player', (
+    tester,
+  ) async {
+    Future<(Rect, Rect)> place(
+      AlignmentGeometry alignment,
+      double ratio, {
+      bool rtl = false,
+    }) async {
+      await mount(tester, alignment: alignment, aspectRatio: ratio, rtl: rtl);
+      return (
+        tester.getRect(find.byType(SmartVideoPlayer)),
+        tester.getRect(find.byType(VideoPlayer)),
+      );
+    }
+
+    // A square player leaves room above and below a 16:9 video.
+    for (final (alignment, space) in [
+      (Alignment.topCenter, 0.0),
+      (Alignment.topLeft, 0.0),
+      (Alignment.center, .5),
+      (Alignment.bottomCenter, 1.0),
+      (Alignment.bottomRight, 1.0),
+    ]) {
+      final (player, video) = await place(alignment, 1);
+      expect(video.width, closeTo(player.width, .1));
+      expect(video.height, closeTo(player.width * 9 / 16, .1));
+      final above = (player.height - video.height) * space;
+      expect(video.top - player.top, closeTo(above, .1));
+    }
+    // A wide player leaves room at the sides.
+    for (final (alignment, rtl, space) in [
+      (Alignment.centerLeft, false, 0.0),
+      (Alignment.center, false, .5),
+      (Alignment.centerRight, false, 1.0),
+      (AlignmentDirectional.centerStart, true, 1.0),
+    ]) {
+      final (player, video) = await place(alignment, 3, rtl: rtl);
+      expect(video.height, closeTo(player.height, .1));
+      final before = (player.width - video.width) * space;
+      expect(video.left - player.left, closeTo(before, .1));
+    }
+    expect(platform.sources, hasLength(1));
+  });
+
+  testWidgets('video alignment also applies in fullscreen', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    await mount(tester, alignment: Alignment.topCenter);
+    await tap(tester, 'Fullscreen');
+    expect(tester.getRect(find.byType(VideoPlayer)).top, 0);
+    await mount(tester, alignment: Alignment.bottomCenter);
+    expect(tester.getRect(find.byType(VideoPlayer)).bottom, 800);
   });
 }

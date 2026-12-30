@@ -1,3 +1,7 @@
+# 0.2.0
+
+- Place the video at the top, bottom, left, right, center or a corner of the player.
+
 # 0.1.0
 
 Initial release by Panha.

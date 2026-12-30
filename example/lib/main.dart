@@ -6,6 +6,15 @@ const _bg = Color(0xff101214);
 const _muted = Color(0xffa3a8b0);
 const _sample = SmartVideoSource.asset('assets/golden_hour.mp4');
 
+// Each position uses a player shape with free space in that direction.
+const _positions = {
+  'Center': (Alignment.center, 16 / 9),
+  'Top': (Alignment.topCenter, 1.2),
+  'Bottom': (Alignment.bottomCenter, 1.2),
+  'Left': (Alignment.centerLeft, 2.6),
+  'Right': (Alignment.centerRight, 2.6),
+};
+
 void main() => runApp(const PlayerDemo());
 
 class PlayerDemo extends StatelessWidget {
@@ -41,6 +50,7 @@ class _HomeState extends State<_Home> {
   bool _loop = false, _khmer = false;
   bool? _glass;
   SmartVideoStyle _style = SmartVideoStyle.classic;
+  String _position = 'Center';
 
   Future<void> _openUrl() async {
     final links = await showDialog<Map<String, String>>(
@@ -187,7 +197,8 @@ class _HomeState extends State<_Home> {
                         borderRadius: _style == SmartVideoStyle.classic
                             ? BorderRadius.circular(compact ? 16 : 22)
                             : null,
-                        aspectRatio: 16 / 9,
+                        alignment: _positions[_position]!.$1,
+                        aspectRatio: _positions[_position]!.$2,
                       ),
                       SizedBox(height: compact ? 18 : 24),
                       if (compact || scaled) ...[
@@ -201,6 +212,22 @@ class _HomeState extends State<_Home> {
                             actions,
                           ],
                         ),
+                      const SizedBox(height: 20),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final position in _positions.keys)
+                            ChoiceChip(
+                              label: Text(position),
+                              selected: position == _position,
+                              showCheckmark: false,
+                              shape: const StadiumBorder(),
+                              onSelected: (_) =>
+                                  setState(() => _position = position),
+                            ),
+                        ],
+                      ),
                       const SizedBox(height: 20),
                       Wrap(
                         spacing: 8,
