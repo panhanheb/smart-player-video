@@ -1,6 +1,16 @@
 name: video_player_smart
 description: Responsive Flutter video controls with seeking, speed, mute, fullscreen, and optional glass styling for assets, network streams, and local files.
-version: 0.1.0
+version: 0.0.1
+repository: https://github.com/panhanheb/smart-player-video
+screenshots:
+  - description: Player with glass controls in the example app
+    path: screenshots/phone.png
+  - description: Choosing one of the eleven control styles
+    path: screenshots/themes.png
+  - description: Tablet layout with the Classic style
+    path: screenshots/tablet.png
+  - description: Fullscreen with the Cinema style
+    path: screenshots/fullscreen.png
 topics:
   - video
   - video-player

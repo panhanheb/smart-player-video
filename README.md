@@ -1,6 +1,14 @@
 # video_player_smart
 
-Flutter video controls by **Panha** · 0.1.0
+Flutter video controls by **Panha** · 0.0.1
+
+![Tablet layout with the Classic style](screenshots/tablet.png)
+
+| Player | Styles |
+| --- | --- |
+| ![Player with glass controls](screenshots/phone.png) | ![Style gallery](screenshots/themes.png) |
+
+![Fullscreen with the Cinema style](screenshots/fullscreen.png)
 
 Play a Flutter asset, a direct media URL or a local file. The widget owns the underlying [video_player](https://pub.dev/packages/video_player) controller and presents a seek bar, ten-second jumps, mute, speed, replay and in-app fullscreen controls.
 
@@ -8,7 +16,7 @@ Play a Flutter asset, a direct media URL or a local file. The widget owns the un
 
 Use Flutter 3.47 or newer with Dart 3.13 or newer. This version uses Flutter’s [material_ui](https://pub.dev/packages/material_ui) library. The example was tested with Flutter 3.50.4 and Dart 3.14.4.
 
-In the extracted `video_player_smart` folder, run the following commands.
+Clone the [repository](https://github.com/panhanheb/smart-player-video) and run the following commands in its folder.
 
 ```sh
 flutter pub get
@@ -20,15 +28,14 @@ For a phone, run `flutter devices` and replace `chrome` with the device ID. The 
 
 ## Add to your app
 
-Place the extracted package beside your app directory. Add these entries under the app’s existing `dependencies` key in `pubspec.yaml` and run `flutter pub get`. Adjust the relative path if needed. This is a local package.
+Add these entries under the app’s existing `dependencies` key in `pubspec.yaml` and run `flutter pub get`.
 
 ```yaml
 dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.14.0
-  video_player_smart:
-    path: ../video_player_smart
+  video_player_smart: ^0.0.1
 ```
 
 Use `MaterialApp` from `package:material_ui/material_ui.dart`. For an existing project using the legacy Material library, see the [Flutter Material UI migration guide](https://pub.dev/packages/material_ui#migrating-existing-code-to-this-package) before mixing the two widget libraries.
@@ -227,4 +234,4 @@ flutter test
 flutter build web
 ```
 
-The tests simulate the platform interface while using the real Dart controller. To check actual playback, use the demo, scrub the timeline and toggle fullscreen while the clip plays. Switch to a second link and back, then try an inaccessible media URL to verify Retry. See [VALIDATION.md](VALIDATION.md) for the checks performed on this version.
+The tests simulate the platform interface while using the real Dart controller. To check actual playback, use the demo, scrub the timeline and toggle fullscreen while the clip plays. Switch to a second link and back, then try an inaccessible media URL to verify Retry.
