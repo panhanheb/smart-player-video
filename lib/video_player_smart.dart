@@ -6,4 +6,6 @@ export 'package:video_player/video_player.dart'
 
 export 'src/labels.dart';
 export 'src/player.dart' show SmartVideoPlayer;
+export 'src/quality.dart' show SmartVideoQuality;
 export 'src/source.dart' show SmartVideoSource;
+export 'src/style.dart' show SmartVideoStyle;

@@ -37,15 +37,24 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   SmartVideoSource _source = _sample;
-  bool _loop = false, _glass = true, _khmer = false;
+  List<SmartVideoQuality> _qualities = const [];
+  bool _loop = false, _khmer = false;
+  bool? _glass;
+  SmartVideoStyle _style = SmartVideoStyle.classic;
 
   Future<void> _openUrl() async {
-    final url = await showDialog<String>(
+    final links = await showDialog<Map<String, String>>(
       context: context,
       builder: (_) => const _UrlDialog(),
     );
-    if (url != null && mounted) {
-      setState(() => _source = SmartVideoSource.network(url));
+    if (links != null && mounted) {
+      setState(() {
+        _qualities = [
+          for (final link in links.entries)
+            SmartVideoQuality(link.key, SmartVideoSource.network(link.value)),
+        ];
+        _source = _qualities.first.source;
+      });
     }
   }
 
@@ -75,7 +84,7 @@ class _HomeState extends State<_Home> {
                     _toggle(
                       Icons.blur_on_rounded,
                       'Glass',
-                      _glass,
+                      _glass ?? _style.glass,
                       (v) => setState(() => _glass = v),
                     ),
                     _toggle(
@@ -107,7 +116,10 @@ class _HomeState extends State<_Home> {
                     else
                       TextButton.icon(
                         style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        onPressed: () => setState(() => _source = _sample),
+                        onPressed: () => setState(() {
+                          _source = _sample;
+                          _qualities = const [];
+                        }),
                         icon: const Icon(Icons.arrow_back_rounded, size: 18),
                         label: const Text('Back to sample'),
                       ),
@@ -165,12 +177,16 @@ class _HomeState extends State<_Home> {
                       SizedBox(height: compact ? 22 : 28),
                       SmartVideoPlayer(
                         source: _source,
+                        qualities: _qualities,
                         looping: _loop,
+                        style: _style,
                         glass: _glass,
                         labels: _khmer
                             ? SmartVideoLabels.khmer
                             : const SmartVideoLabels(),
-                        borderRadius: BorderRadius.circular(compact ? 16 : 22),
+                        borderRadius: _style == SmartVideoStyle.classic
+                            ? BorderRadius.circular(compact ? 16 : 22)
+                            : null,
                         aspectRatio: 16 / 9,
                       ),
                       SizedBox(height: compact ? 18 : 24),
@@ -185,6 +201,24 @@ class _HomeState extends State<_Home> {
                             actions,
                           ],
                         ),
+                      const SizedBox(height: 20),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final style in SmartVideoStyle.values)
+                            ChoiceChip(
+                              label: Text(style.name),
+                              selected: style == _style,
+                              showCheckmark: false,
+                              shape: const StadiumBorder(),
+                              onSelected: (_) => setState(() {
+                                _style = style;
+                                _glass = null;
+                              }),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 );
@@ -260,25 +294,40 @@ class _UrlDialog extends StatefulWidget {
 }
 
 class _UrlDialogState extends State<_UrlDialog> {
-  final _field = TextEditingController();
-  String? _error;
+  final _fields = {
+    for (final label in const ['HD', '2K', '4K'])
+      label: TextEditingController(),
+  };
+  final _errors = <String, String>{};
 
   void _submit() {
-    final value = _field.text.trim();
-    final uri = Uri.tryParse(value);
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      setState(() => _error = 'Enter a valid HTTPS video URL.');
+    final links = <String, String>{};
+    _errors.clear();
+    for (final field in _fields.entries) {
+      final value = field.value.text.trim();
+      if (value.isEmpty && field.key != 'HD') continue;
+      final uri = Uri.tryParse(value);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        _errors[field.key] = 'Enter a valid HTTPS video URL.';
+      } else {
+        links[field.key] = value;
+      }
+    }
+    if (_errors.isNotEmpty) {
+      setState(() {});
       return;
     }
-    Navigator.pop(context, value);
+    Navigator.pop(context, links);
   }
 
   @override
   void dispose() {
-    _field.dispose();
+    for (final field in _fields.values) {
+      field.dispose();
+    }
     super.dispose();
   }
 
@@ -296,21 +345,25 @@ class _UrlDialogState extends State<_UrlDialog> {
               const Text(
                 'Paste a direct HTTPS media link, such as an MP4 file.',
               ),
-              const SizedBox(height: 18),
-              TextField(
-                controller: _field,
-                autofocus: true,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: 'Video URL',
-                  border: const OutlineInputBorder(),
-                  errorText: _error,
-                  errorMaxLines: 3,
+              for (final field in _fields.entries) ...[
+                const SizedBox(height: 18),
+                TextField(
+                  controller: field.value,
+                  autofocus: field.key == 'HD',
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: field.key == 'HD'
+                        ? 'Video URL'
+                        : '${field.key} URL (optional)',
+                    border: const OutlineInputBorder(),
+                    errorText: _errors[field.key],
+                    errorMaxLines: 3,
+                  ),
+                  onSubmitted: (_) => _submit(),
                 ),
-                onSubmitted: (_) => _submit(),
-              ),
+              ],
             ],
           ),
         ),
