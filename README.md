@@ -104,6 +104,7 @@ Use a readable filesystem path from your app’s storage or a file picker. The p
 | `startMuted` | `false` | Start a new source at zero volume. |
 | `looping` | `false` | Change repeat mode at any time without reloading. |
 | `aspectRatio` | Native when ready | Set a positive ratio for a stable viewport. Video stays uncropped. |
+| `alignment` | `Alignment.center` | Where the video sits in the player. See [Video position](#video-position). |
 | `style` | `SmartVideoStyle.classic` | Look of the controls. See [Styles](#styles). Can be changed during playback. |
 | `glass` | From `style` | Blur behind the play button and a colored toolbar. High contrast and reduced motion disable the blur. |
 | `accentColor` | From `style` | Seek bar and progress indicators. |
@@ -136,6 +137,18 @@ Widget multiQuality(String hdUrl, String qhdUrl, String uhdUrl) {
 Each quality needs its own file or URL. The player does not convert or upscale video. The menu appears when there are at least two qualities and the player is at least 289 logical pixels wide, plus 16 for styles with a floating toolbar.
 
 Switching reloads the video at the same position and keeps the speed and volume. If a device cannot play the chosen quality, the player shows a message and returns to the previous one. Many phones and browsers cannot decode every 4K format, so start with HD.
+
+### Video position
+
+```dart
+SmartVideoPlayer(
+  source: source,
+  aspectRatio: 1, // A square player has free space for a wide video
+  alignment: Alignment.topCenter,
+)
+```
+
+Use any Flutter alignment, such as `topCenter`, `bottomCenter`, `centerLeft`, `centerRight` or a corner like `topLeft`. The video is never cropped, so it only moves where the player has free space: up and down in a tall player, left and right in a wide one. Fullscreen uses the same position. To place the whole player on a page, wrap it in an `Align` widget.
 
 ### Styles
 
