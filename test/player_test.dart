@@ -78,6 +78,8 @@ const sample = SmartVideoSource.asset('movie.mp4');
 Future<void> mount(
   WidgetTester tester, {
   SmartVideoSource source = sample,
+  List<SmartVideoQuality> qualities = const [],
+  ValueChanged<SmartVideoQuality>? onQualityChanged,
   double width = 400,
   double scale = 1,
   bool loop = false,
@@ -87,6 +89,9 @@ Future<void> mount(
   bool accessible = false,
   bool rtl = false,
   bool contrast = false,
+  SmartVideoStyle style = SmartVideoStyle.classic,
+  bool? glass = true,
+  Color? accentColor,
   ValueChanged<VideoPlayerController>? onReady,
   VoidCallback? onCompleted,
   VoidCallback? onError,
@@ -108,7 +113,11 @@ Future<void> mount(
                 width: width,
                 child: SmartVideoPlayer(
                   source: source,
-                  glass: true,
+                  qualities: qualities,
+                  onQualityChanged: onQualityChanged,
+                  style: style,
+                  glass: glass,
+                  accentColor: accentColor,
                   startMuted: muted,
                   autoPlay: auto,
                   looping: loop,
@@ -467,4 +476,206 @@ void main() {
       expect(find.byTooltip('Fullscreen'), findsOneWidget);
     },
   );
+
+  test('there are ten named styles besides the default', () {
+    expect(SmartVideoStyle.values.first, same(SmartVideoStyle.classic));
+    expect(SmartVideoStyle.values.map((s) => s.name).toSet(), hasLength(11));
+  });
+
+  for (final style in SmartVideoStyle.values) {
+    testWidgets('${style.name} style works at every size', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1500, 900));
+      for (final width in <double>[160, 200, 210, 240, 320, 390, 600, 1440]) {
+        for (final scale in <double>[1, 2.2]) {
+          await mount(
+            tester,
+            style: style,
+            glass: null,
+            width: width,
+            scale: scale,
+          );
+          expect(tester.takeException(), isNull, reason: 'width $width');
+        }
+      }
+      await mount(tester, style: style, glass: null);
+      final play = tester.getRect(find.byTooltip('Play'));
+      final mute = tester.getRect(find.byTooltip('Mute'));
+      expect(play.overlaps(mute), isFalse);
+      expect(
+        find.byType(BackdropFilter),
+        style.glass ? findsNWidgets(2) : findsNothing,
+      );
+      await tap(tester, 'Play');
+      expect(platform.playing, isTrue);
+      await tester.tap(find.byType(Slider));
+      await tester.pump();
+      expect(platform.position.inSeconds, inInclusiveRange(15, 19));
+      await tap(tester, 'Pause');
+      expect(platform.sources, hasLength(1));
+    });
+  }
+
+  testWidgets('explicit properties override the style', (tester) async {
+    Color? track() =>
+        SliderTheme.of(tester.element(find.byType(Slider))).activeTrackColor;
+    await mount(tester, style: SmartVideoStyle.frosted, glass: false);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(track(), SmartVideoStyle.frosted.accent);
+    await mount(
+      tester,
+      style: SmartVideoStyle.frosted,
+      accentColor: Colors.teal,
+    );
+    expect(track(), Colors.teal);
+    expect(platform.sources, hasLength(1));
+  });
+
+  testWidgets('high contrast replaces dark icons with white', (tester) async {
+    await mount(
+      tester,
+      style: SmartVideoStyle.light,
+      contrast: true,
+      accessible: true,
+    );
+    for (final icon in tester.widgetList<IconButton>(find.byType(IconButton))) {
+      expect(icon.color, Colors.white);
+    }
+  });
+
+  group('quality menu', () {
+    const hd = SmartVideoQuality('HD', sample);
+    const uhd = SmartVideoQuality('4K', SmartVideoSource.asset('4k.mp4'));
+    const qualities = [
+      hd,
+      SmartVideoQuality('2K', SmartVideoSource.asset('2k.mp4')),
+      uhd,
+    ];
+
+    Future<void> choose(WidgetTester tester, String label) async {
+      await tap(tester, 'Video quality');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<SmartVideoQuality>, label),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('is hidden without a choice', (tester) async {
+      await mount(tester);
+      expect(find.byTooltip('Video quality'), findsNothing);
+      await mount(tester, qualities: const [hd]);
+      expect(find.byTooltip('Video quality'), findsNothing);
+    });
+
+    testWidgets('switching in fullscreen keeps the playback state', (
+      tester,
+    ) async {
+      final picked = <SmartVideoQuality>[];
+      await mount(tester, qualities: qualities, onQualityChanged: picked.add);
+      expect(find.text('HD'), findsOneWidget);
+      await tap(tester, 'Mute');
+      await tap(tester, 'Forward 10 seconds');
+      await tap(tester, 'Play');
+      await tap(tester, 'Fullscreen');
+      platform.volume = 1;
+      platform.playing = false;
+      await choose(tester, '4K');
+      expect(platform.sources.last.asset, '4k.mp4');
+      expect(platform.disposed, [0]);
+      expect(platform.position.inSeconds, 10);
+      expect(platform.volume, 0);
+      expect(platform.playing, isTrue);
+      expect(find.text('4K'), findsOneWidget);
+      expect(find.byTooltip('Exit fullscreen'), findsOneWidget);
+      expect(picked, [uhd]);
+      // An app may store the choice as its source without a restart.
+      await mount(tester, source: uhd.source, qualities: qualities);
+      expect(platform.sources, hasLength(2));
+      await tap(tester, 'Pause');
+    });
+
+    testWidgets('a paused video stays paused', (tester) async {
+      await mount(tester, qualities: qualities, auto: true);
+      await tap(tester, 'Pause');
+      await choose(tester, '2K');
+      expect(platform.sources, hasLength(2));
+      expect(platform.playing, isFalse);
+    });
+
+    testWidgets('an unplayable quality returns to the previous one', (
+      tester,
+    ) async {
+      final picked = <String>[];
+      var errors = 0;
+      await mount(
+        tester,
+        qualities: qualities,
+        onQualityChanged: (q) => picked.add(q.label),
+        onError: () => errors++,
+      );
+      await tap(tester, 'Forward 10 seconds');
+      await tap(tester, 'Play');
+      platform.initialize = false;
+      await choose(tester, '4K');
+      platform.position = Duration.zero;
+      platform.initialize = true;
+      platform.fail();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump();
+      }
+      expect(platform.sources.last.asset, 'movie.mp4');
+      expect(platform.position.inSeconds, 10);
+      expect(platform.playing, isTrue);
+      expect(find.text('HD'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      const notice = 'This quality could not be played.';
+      expect(find.text(notice), findsOneWidget);
+      expect(picked, ['4K', 'HD']);
+      expect(errors, 1);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text(notice), findsNothing);
+      // The previous quality failing as well must not loop.
+      platform.fail();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Retry'), findsOneWidget);
+      expect(platform.sources, hasLength(3));
+    });
+
+    testWidgets('a new video resets the choice', (tester) async {
+      await mount(tester, qualities: qualities);
+      await choose(tester, '4K');
+      await mount(tester, source: const SmartVideoSource.asset('next.mp4'));
+      expect(platform.sources.last.asset, 'next.mp4');
+      expect(platform.sources, hasLength(3));
+    });
+
+    testWidgets('fits every style, width and text size', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1500, 900));
+      // The test font is about twice as wide as a real one, so widths just
+      // above the point where the total time appears are left out.
+      for (final style in SmartVideoStyle.values) {
+        for (final width in <double>[160, 240, 289, 305, 320, 360, 480, 1024]) {
+          for (final scale in <double>[1, 1.2, 2.2]) {
+            await mount(
+              tester,
+              qualities: qualities,
+              style: style,
+              width: width,
+              scale: scale,
+            );
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '${style.name} $width $scale',
+            );
+          }
+        }
+      }
+    });
+  });
 }

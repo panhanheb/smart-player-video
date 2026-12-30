@@ -10,6 +10,8 @@ class SmartVideoLabels {
     this.mute = 'Mute',
     this.unmute = 'Unmute',
     this.speed = 'Playback speed',
+    this.quality = 'Video quality',
+    this.qualityError = 'This quality could not be played.',
     this.enter = 'Fullscreen',
     this.exit = 'Exit fullscreen',
     this.seek = 'Seek',
@@ -29,6 +31,8 @@ class SmartVideoLabels {
     mute: 'បិទសំឡេង',
     unmute: 'បើកសំឡេង',
     speed: 'ល្បឿនចាក់វីដេអូ',
+    quality: 'គុណភាពវីដេអូ',
+    qualityError: 'មិនអាចចាក់គុណភាពនេះបានទេ។',
     enter: 'ពេញអេក្រង់',
     exit: 'ចាកចេញពីអេក្រង់ពេញ',
     seek: 'កំណត់ពេលចាក់',
@@ -40,5 +44,6 @@ class SmartVideoLabels {
   );
 
   final String play, pause, replay, back, forward, mute, unmute, speed;
+  final String quality, qualityError;
   final String enter, exit, seek, loading, buffering, error, retry, controls;
 }

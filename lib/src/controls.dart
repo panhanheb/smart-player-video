@@ -7,19 +7,30 @@ import 'package:video_player/video_player.dart';
 
 import 'labels.dart';
 import 'playback.dart';
+import 'quality.dart';
+import 'source.dart';
+import 'style.dart';
 
 class PlayerControls extends StatefulWidget {
   const PlayerControls({
     super.key,
     required this.session,
+    required this.qualities,
+    required this.source,
+    required this.onQuality,
     required this.labels,
+    required this.style,
     required this.accent,
     required this.glass,
     required this.fullscreen,
     required this.toggleFullscreen,
   });
   final Playback session;
+  final List<SmartVideoQuality> qualities;
+  final SmartVideoSource source;
+  final ValueChanged<SmartVideoQuality> onQuality;
   final SmartVideoLabels labels;
+  final SmartVideoStyle style;
   final Color accent;
   final bool glass;
   final bool fullscreen;
@@ -36,7 +47,15 @@ class _PlayerControlsState extends State<PlayerControls> {
   bool _shown = true, _menu = false, _accessible = false, _playing = false;
   double? _scrub;
   SmartVideoLabels get l => widget.labels;
+  SmartVideoStyle get style => widget.style;
   Playback get session => widget.session;
+  bool get _highContrast => MediaQuery.highContrastOf(context);
+  bool get _blur =>
+      widget.glass &&
+      !_highContrast &&
+      !MediaQuery.disableAnimationsOf(context);
+  Color get _barForeground =>
+      _highContrast ? Colors.white : style.toolbarForeground;
 
   @override
   void initState() {
@@ -107,7 +126,6 @@ class _PlayerControlsState extends State<PlayerControls> {
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
-    final highContrast = MediaQuery.highContrastOf(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): () =>
@@ -157,8 +175,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                             : const Duration(milliseconds: 180),
                         child: ValueListenableBuilder<VideoPlayerValue>(
                           valueListenable: _video,
-                          builder: (context, v, _) =>
-                              _layout(v, highContrast, reduce),
+                          builder: (context, v, _) => _layout(v),
                         ),
                       ),
                     ),
@@ -186,7 +203,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     );
   }
 
-  Widget _layout(VideoPlayerValue v, bool highContrast, bool reduce) {
+  Widget _layout(VideoPlayerValue v) {
     return LayoutBuilder(
       builder: (context, box) {
         final w = box.maxWidth, h = box.maxHeight;
@@ -196,23 +213,23 @@ class _PlayerControlsState extends State<PlayerControls> {
             : h >= 155
             ? 58.0
             : 48.0;
-        final play = _playButton(v, diameter, highContrast, reduce);
+        final play = _playButton(v, diameter);
         return Stack(
           fit: StackFit.expand,
           children: [
             if (!small)
-              const IgnorePointer(
+              IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Colors.transparent,
-                        Color(0x14000000),
-                        Color(0xd9000000),
+                        style.shade.withValues(alpha: 0),
+                        style.shade.withValues(alpha: style.shade.a * .09),
+                        style.shade,
                       ],
-                      stops: [0, .54, 1],
+                      stops: const [0, .54, 1],
                     ),
                   ),
                 ),
@@ -248,21 +265,7 @@ class _PlayerControlsState extends State<PlayerControls> {
               ),
             ),
             if (!small)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: ColoredBox(
-                  color: highContrast ? Colors.black : Colors.transparent,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      w >= 520 ? 14 : 4,
-                      0,
-                      w >= 520 ? 14 : 4,
-                      h >= 260 ? 10 : 1,
-                    ),
-                    child: SizedBox(height: 48, child: _toolbar(v, w)),
-                  ),
-                ),
-              ),
+              Align(alignment: Alignment.bottomCenter, child: _bar(v, w, h)),
           ],
         );
       },
@@ -274,35 +277,78 @@ class _PlayerControlsState extends State<PlayerControls> {
     String label,
     VoidCallback onTap, {
     double size = 23,
+    Color? color,
   }) {
+    final foreground =
+        color ?? (_highContrast ? Colors.white : style.foreground);
     return IconButton(
       constraints: const BoxConstraints.tightFor(width: 48, height: 48),
       iconSize: size,
-      color: Colors.white,
+      color: foreground,
       tooltip: label,
       onPressed: () => _action(onTap),
-      icon: Icon(
-        icon,
-        shadows: const [Shadow(color: Colors.black87, blurRadius: 5)],
-      ),
+      icon: Icon(icon, shadows: _shadows(foreground)),
     );
   }
 
-  Widget _fullscreenButton() => _button(
+  // Dark icons sit on a light surface and need no outline.
+  List<Shadow>? _shadows(Color color) => color.computeLuminance() > .4
+      ? const [Shadow(color: Colors.black87, blurRadius: 5)]
+      : null;
+
+  Widget _fullscreenButton([Color? color]) => _button(
     widget.fullscreen
         ? Icons.fullscreen_exit_rounded
         : Icons.fullscreen_rounded,
     widget.fullscreen ? l.exit : l.enter,
     widget.toggleFullscreen,
     size: 28,
+    color: color,
   );
 
-  Widget _playButton(
-    VideoPlayerValue v,
-    double diameter,
-    bool highContrast,
-    bool reduce,
-  ) {
+  // Fill colors become translucent only when there is a blur behind them.
+  Color _surface(Color color) =>
+      _blur && color.a > .47 ? color.withValues(alpha: .47) : color;
+
+  Widget _bar(VideoPlayerValue v, double w, double h) {
+    final floating = style.floatingToolbar;
+    final side = floating
+        ? 8.0
+        : w >= 520
+        ? 14.0
+        : 4.0;
+    final color = _highContrast ? Colors.black : _surface(style.toolbarColor);
+    final radius = BorderRadius.circular(style.toolbarRadius);
+    Widget bar = DecoratedBox(
+      decoration: BoxDecoration(color: color, borderRadius: radius),
+      child: Padding(
+        padding: floating
+            ? EdgeInsets.zero
+            : EdgeInsets.fromLTRB(side, 0, side, h >= 260 ? 10 : 1),
+        child: SizedBox(
+          height: 48,
+          child: _toolbar(v, floating ? w - side * 2 : w),
+        ),
+      ),
+    );
+    if (_blur && style.toolbarColor.a > 0) {
+      bar = ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
+          child: bar,
+        ),
+      );
+    }
+    if (!floating) return bar;
+    return Padding(
+      // Short players have no room to lift the bar below the play button.
+      padding: EdgeInsets.fromLTRB(side, 0, side, h >= 200 ? 10 : 1),
+      child: bar,
+    );
+  }
+
+  Widget _playButton(VideoPlayerValue v, double diameter) {
     final icon = v.isPlaying
         ? Icons.pause_rounded
         : v.isCompleted
@@ -313,17 +359,17 @@ class _PlayerControlsState extends State<PlayerControls> {
         : v.isCompleted
         ? l.replay
         : l.play;
-    final blur = widget.glass && !highContrast && !reduce;
-    Widget circle = DecoratedBox(
+    final contrast = _highContrast;
+    final foreground = contrast ? Colors.white : style.playForeground;
+    final radius = BorderRadius.circular(diameter / 2 * style.playRoundness);
+    final glow = contrast ? null : style.glow;
+    Widget button = DecoratedBox(
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: highContrast
-            ? Colors.black
-            : blur
-            ? const Color(0x77202a33)
-            : const Color(0xe81d222a),
+        borderRadius: radius,
+        color: contrast ? Colors.black : _surface(style.playColor),
+        gradient: contrast ? null : style.playGradient,
         border: Border.all(
-          color: highContrast ? Colors.white : Colors.white54,
+          color: contrast ? Colors.white : style.playBorder,
           width: 1.3,
         ),
       ),
@@ -332,22 +378,35 @@ class _PlayerControlsState extends State<PlayerControls> {
         child: IconButton(
           onPressed: () => _action(session.toggle),
           padding: EdgeInsets.zero,
-          color: Colors.white,
+          color: foreground,
           tooltip: tooltip,
           iconSize: diameter * .58,
-          icon: Icon(icon),
+          icon: Icon(
+            icon,
+            shadows: !contrast && style.playColor.a < .5
+                ? _shadows(foreground)
+                : null,
+          ),
         ),
       ),
     );
-    if (blur) {
-      circle = BackdropFilter(
+    if (_blur) {
+      button = BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-        child: circle,
+        child: button,
       );
     }
-    return SizedBox.square(
-      dimension: diameter,
-      child: ClipOval(child: circle),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: glow == null
+            ? null
+            : [BoxShadow(color: glow, blurRadius: 18, spreadRadius: 1)],
+      ),
+      child: SizedBox.square(
+        dimension: diameter,
+        child: ClipRRect(borderRadius: radius, child: button),
+      ),
     );
   }
 
@@ -358,8 +417,13 @@ class _PlayerControlsState extends State<PlayerControls> {
         .toDouble();
     final elapsed = formatTime(Duration(milliseconds: time.round()));
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-    final showBoth = width >= 258 + (v.duration.inHours > 0 ? 136 : 85) * scale;
-    final showTime = width >= 250 + (v.duration.inHours > 0 ? 70 : 42) * scale;
+    final qualityWidth = widget.qualities.length > 1 ? 54 : 0;
+    final showBoth =
+        width >=
+        258 + qualityWidth + (v.duration.inHours > 0 ? 136 : 85) * scale;
+    final showTime =
+        width >=
+        250 + qualityWidth + (v.duration.inHours > 0 ? 70 : 42) * scale;
     final muted = v.volume == 0;
     return Row(
       children: [
@@ -367,6 +431,7 @@ class _PlayerControlsState extends State<PlayerControls> {
           muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
           muted ? l.unmute : l.mute,
           session.mute,
+          color: _barForeground,
         ),
         if (total > 0 && showTime)
           Flexible(
@@ -375,11 +440,11 @@ class _PlayerControlsState extends State<PlayerControls> {
               showBoth ? '$elapsed  /  ${formatTime(v.duration)}' : elapsed,
               maxLines: 1,
               textDirection: TextDirection.ltr,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: Colors.white,
+                color: _barForeground,
                 fontWeight: FontWeight.w500,
-                fontFeatures: [FontFeature.tabularFigures()],
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -389,13 +454,20 @@ class _PlayerControlsState extends State<PlayerControls> {
               label: l.seek,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
+                  trackHeight: style.trackHeight,
+                  trackShape: style.squareTrack
+                      ? const RectangularSliderTrackShape()
+                      : const RoundedRectSliderTrackShape(),
                   activeTrackColor: widget.accent,
                   thumbColor: widget.accent,
-                  inactiveTrackColor: Colors.white38,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 6,
-                  ),
+                  inactiveTrackColor: _highContrast
+                      ? Colors.white38
+                      : style.trackColor,
+                  thumbShape: style.thumbRadius == 0
+                      ? SliderComponentShape.noThumb
+                      : RoundSliderThumbShape(
+                          enabledThumbRadius: style.thumbRadius,
+                        ),
                   overlayShape: const RoundSliderOverlayShape(
                     overlayRadius: 14,
                   ),
@@ -425,8 +497,9 @@ class _PlayerControlsState extends State<PlayerControls> {
           )
         else
           const Spacer(),
+        if (qualityWidth > 0 && width >= 289) _qualityMenu(scale),
         if (width >= 235) _speedMenu(v.playbackSpeed, scale),
-        _fullscreenButton(),
+        _fullscreenButton(_barForeground),
       ],
     );
   }
@@ -434,40 +507,87 @@ class _PlayerControlsState extends State<PlayerControls> {
   Widget _speedMenu(double speed, double scale) {
     String label(double value) =>
         '${value.toString().replaceFirst(RegExp(r'\.0$'), '')}×';
-    return PopupMenuButton<double>(
+    return _menuButton<double>(
       tooltip: l.speed,
-      initialValue: speed,
+      text: label(speed),
+      icon: Icons.speed_rounded,
+      scale: scale,
+      selected: speed,
+      options: {
+        for (final rate in const [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0])
+          rate: label(rate),
+      },
+      onSelected: (rate) =>
+          unawaited(session.run((c) => c.setPlaybackSpeed(rate))),
+    );
+  }
+
+  Widget _qualityMenu(double scale) {
+    SmartVideoQuality? current;
+    for (final quality in widget.qualities) {
+      if (quality.source == widget.source) {
+        current = quality;
+        break;
+      }
+    }
+    return _menuButton<SmartVideoQuality>(
+      tooltip: l.quality,
+      text: current?.label,
+      icon: Icons.high_quality_rounded,
+      scale: scale,
+      selected: current,
+      options: {for (final q in widget.qualities) q: q.label},
+      onSelected: widget.onQuality,
+    );
+  }
+
+  Widget _menuButton<T>({
+    required String tooltip,
+    required String? text,
+    required IconData icon,
+    required double scale,
+    required T? selected,
+    required Map<T, String> options,
+    required ValueChanged<T> onSelected,
+  }) {
+    return PopupMenuButton<T>(
+      tooltip: tooltip,
+      initialValue: selected,
       position: PopupMenuPosition.under,
       onOpened: () {
         _menu = true;
         _timer?.cancel();
       },
       onCanceled: _menuClosed,
-      onSelected: (rate) {
+      onSelected: (value) {
         if (!mounted) return;
         _menuClosed();
-        unawaited(session.run((c) => c.setPlaybackSpeed(rate)));
+        onSelected(value);
       },
       itemBuilder: (context) => [
-        for (final rate in const [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0])
-          CheckedPopupMenuItem<double>(
-            value: rate,
-            checked: rate == speed,
-            child: Text(label(rate)),
+        for (final option in options.entries)
+          CheckedPopupMenuItem<T>(
+            value: option.key,
+            checked: option.key == selected,
+            child: Text(option.value),
           ),
       ],
       child: SizedBox(
         width: 54,
         height: 48,
         child: Center(
-          child: scale > 1.2
-              ? const Icon(Icons.speed_rounded, color: Colors.white)
-              : Text(
-                  label(speed),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
+          child: text == null || scale > 1.2
+              ? Icon(icon, color: _barForeground)
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: _barForeground,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
         ),

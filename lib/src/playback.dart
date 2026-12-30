@@ -5,6 +5,22 @@ import 'package:video_player/video_player.dart';
 
 import 'source.dart';
 
+/// Playback state carried over when the same video is reopened.
+class Resume {
+  const Resume({
+    required this.position,
+    required this.playing,
+    required this.volume,
+    required this.speed,
+  });
+  final Duration position;
+  final bool playing;
+  final double volume, speed;
+
+  Resume paused() =>
+      Resume(position: position, playing: false, volume: volume, speed: speed);
+}
+
 /// A single attempt to open a source. A retry or a replacement source always
 /// gets a new session, so old asynchronous work cannot update the current UI.
 class Playback extends ChangeNotifier {
@@ -16,10 +32,18 @@ class Playback extends ChangeNotifier {
     required this.onReady,
     required this.onCompleted,
     required this.onError,
-  });
+    this.resume,
+  }) : _last = resume;
 
   final SmartVideoSource source;
   bool looping;
+
+  /// State to restore while opening. Replaces autoplay and muted start.
+  final Resume? resume;
+  Resume? _last;
+
+  /// Latest healthy state. Still available after a failure.
+  Resume? get snapshot => _last;
   final bool startMuted, autoPlay;
   final ValueChanged<VideoPlayerController> onReady;
   final VoidCallback onCompleted, onError;
@@ -42,7 +66,16 @@ class Playback extends ChangeNotifier {
       _deadline = Timer(const Duration(seconds: 30), _fail);
       await player.initialize();
       if (!_active) return;
-      if (startMuted) await player.setVolume(0);
+      final from = resume;
+      if (from != null) {
+        await player.setVolume(from.volume);
+        if (!_active) return;
+        await player.setPlaybackSpeed(from.speed);
+        if (!_active) return;
+        await player.seekTo(from.position);
+      } else if (startMuted) {
+        await player.setVolume(0);
+      }
       if (!_active) return;
       // A parent can change looping while the platform is initializing.
       do {
@@ -55,6 +88,7 @@ class Playback extends ChangeNotifier {
       }
       _deadline?.cancel();
       ready = true;
+      _remember(player.value);
       player.addListener(_observe);
     } catch (_) {
       _fail();
@@ -63,7 +97,7 @@ class Playback extends ChangeNotifier {
     notifyListeners();
     if (!_active) return;
     onReady(controller);
-    if (autoPlay && _active) await run((c) => c.play());
+    if ((resume?.playing ?? autoPlay) && _active) await run((c) => c.play());
   }
 
   void _observe() {
@@ -73,10 +107,18 @@ class Playback extends ChangeNotifier {
       _fail();
       return;
     }
+    _remember(value);
     final justCompleted = !_completed && value.isCompleted;
     _completed = value.isCompleted;
     if (justCompleted) onCompleted();
   }
+
+  void _remember(VideoPlayerValue value) => _last = Resume(
+    position: value.position,
+    playing: value.isPlaying,
+    volume: value.volume,
+    speed: value.playbackSpeed,
+  );
 
   void _fail() {
     if (!_active) return;
