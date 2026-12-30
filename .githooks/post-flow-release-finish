@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Confirm the signature on the new tag.
+exec git verify-tag "$1"

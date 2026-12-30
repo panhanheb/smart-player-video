@@ -1,0 +1,9 @@
+# 0.1.0
+
+Initial release by Panha.
+
+- Play Flutter assets, direct media URLs and native files.
+- Seek, jump ten seconds, mute, replay, loop and change playback speed.
+- Expand into the app window while keeping the playback session.
+- Customize the inline frame, accent, glass effect and control text.
+- Try the example with an original 24-second clip or your own HTTPS URL.

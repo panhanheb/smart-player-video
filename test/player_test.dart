@@ -1,0 +1,470 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'package:video_player_smart/video_player_smart.dart';
+import 'package:video_player_smart/src/playback.dart' show formatTime;
+
+class FakeVideo extends VideoPlayerPlatform {
+  bool initialize = true;
+  bool playing = false;
+  bool looping = false;
+  double volume = 1, rate = 1;
+  Duration position = Duration.zero;
+  Duration duration = const Duration(seconds: 35);
+  final streams = <StreamController<VideoEvent>>[];
+  final sources = <DataSource>[];
+  final disposed = <int>[];
+
+  @override
+  Future<void> init() async {}
+  @override
+  Future<int> createWithOptions(VideoCreationOptions options) async {
+    sources.add(options.dataSource);
+    final id = streams.length;
+    streams.add(StreamController<VideoEvent>(onCancel: () async {}));
+    if (initialize) ready(id);
+    return id;
+  }
+
+  void ready(int id) => streams[id].add(
+    VideoEvent(
+      eventType: VideoEventType.initialized,
+      duration: duration,
+      size: const Size(1280, 720),
+    ),
+  );
+  void fail() => streams.last.addError(
+    PlatformException(
+      code: 'media-error',
+      message: 'secret URL with credentials',
+    ),
+  );
+  void event(VideoEventType type) =>
+      streams.last.add(VideoEvent(eventType: type));
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => streams[playerId].stream;
+  @override
+  Future<void> dispose(int playerId) async {
+    disposed.add(playerId);
+    await streams[playerId].close();
+  }
+
+  @override
+  Future<void> play(int playerId) async => playing = true;
+  @override
+  Future<void> pause(int playerId) async => playing = false;
+  @override
+  Future<void> setLooping(int playerId, bool value) async => looping = value;
+  @override
+  Future<void> setVolume(int playerId, double value) async => volume = value;
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async =>
+      rate = speed;
+  @override
+  Future<void> seekTo(int playerId, Duration value) async => position = value;
+  @override
+  Future<Duration> getPosition(int playerId) async => position;
+  @override
+  Widget buildViewWithOptions(VideoViewOptions options) =>
+      const ColoredBox(color: Colors.teal);
+}
+
+const sample = SmartVideoSource.asset('movie.mp4');
+
+Future<void> mount(
+  WidgetTester tester, {
+  SmartVideoSource source = sample,
+  double width = 400,
+  double scale = 1,
+  bool loop = false,
+  bool auto = false,
+  bool muted = false,
+  bool khmer = false,
+  bool accessible = false,
+  bool rtl = false,
+  bool contrast = false,
+  ValueChanged<VideoPlayerController>? onReady,
+  VoidCallback? onCompleted,
+  VoidCallback? onError,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: MediaQuery(
+            data: MediaQueryData(
+              textScaler: TextScaler.linear(scale),
+              size: Size(width, 800),
+              highContrast: contrast,
+              accessibleNavigation: accessible,
+            ),
+            child: Directionality(
+              textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+              child: SizedBox(
+                width: width,
+                child: SmartVideoPlayer(
+                  source: source,
+                  glass: true,
+                  startMuted: muted,
+                  autoPlay: auto,
+                  looping: loop,
+                  labels: khmer
+                      ? SmartVideoLabels.khmer
+                      : const SmartVideoLabels(),
+                  onReady: onReady,
+                  onCompleted: onCompleted,
+                  onError: onError,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> tap(WidgetTester tester, String label) async {
+  await tester.tap(find.byTooltip(label));
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final original = VideoPlayerPlatform.instance;
+  late FakeVideo platform;
+  setUp(() {
+    platform = FakeVideo();
+    VideoPlayerPlatform.instance = platform;
+  });
+  tearDown(() => VideoPlayerPlatform.instance = original);
+
+  test('time labels handle negative, short and long clips', () {
+    expect(formatTime(const Duration(seconds: -2)), '0:00');
+    expect(formatTime(const Duration(seconds: 61)), '1:01');
+    expect(formatTime(const Duration(seconds: 3601)), '1:00:01');
+  });
+
+  test('header order does not change identity', () {
+    const a = SmartVideoSource.network(
+      'https://example.org/a.mp4',
+      headers: {'a': '1', 'b': '2'},
+    );
+    const b = SmartVideoSource.network(
+      'https://example.org/a.mp4',
+      headers: {'b': '2', 'a': '1'},
+    );
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    expect(
+      a,
+      isNot(const SmartVideoSource.network('https://example.org/a.mp4')),
+    );
+  });
+
+  testWidgets('play, pause, mute, unmute and bounded skipping', (tester) async {
+    await mount(tester);
+    expect(platform.sources.single.asset, 'movie.mp4');
+    expect(platform.playing, isFalse);
+    await tap(tester, 'Play');
+    expect(platform.playing, isTrue);
+    await tap(tester, 'Mute');
+    expect(platform.volume, 0);
+    await tap(tester, 'Unmute');
+    expect(platform.volume, 1);
+    await tap(tester, 'Pause');
+    expect(platform.playing, isFalse);
+    await tap(tester, 'Back 10 seconds');
+    expect(platform.position, Duration.zero);
+    await tap(tester, 'Forward 10 seconds');
+    expect(platform.position, const Duration(seconds: 10));
+    for (var i = 0; i < 3; i++) {
+      await tap(tester, 'Forward 10 seconds');
+    }
+    expect(platform.position, platform.duration);
+    await tap(tester, 'Replay');
+    expect(platform.position, Duration.zero);
+    expect(platform.playing, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    expect(platform.disposed, [0]);
+  });
+
+  testWidgets('seeking with a slider commits the requested position', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tester.tap(find.byType(Slider));
+    await tester.pump();
+    expect(platform.position.inSeconds, inInclusiveRange(16, 18));
+  });
+
+  testWidgets('speed can be selected from the menu', (tester) async {
+    await mount(tester);
+    await tap(tester, 'Playback speed');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<double>, '1.5×'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Play');
+    expect(platform.rate, 1.5);
+    await tap(tester, 'Pause');
+  });
+
+  testWidgets(
+    'autoplay, muted start and loop updates preserve the controller',
+    (tester) async {
+      await mount(tester, auto: true, muted: true);
+      expect(platform.playing, isTrue);
+      expect(platform.volume, 0);
+      await mount(tester, loop: true);
+      expect(platform.looping, isTrue);
+      expect(platform.sources, hasLength(1));
+      await tap(tester, 'Pause');
+    },
+  );
+
+  testWidgets('completion emits once, and replay starts a new cycle', (
+    tester,
+  ) async {
+    var count = 0;
+    await mount(tester, onCompleted: () => count++);
+    await tap(tester, 'Play');
+    platform.event(VideoEventType.completed);
+    await tester.pump();
+    await tester.pump();
+    expect(count, 1);
+    await tap(tester, 'Replay');
+    platform.event(VideoEventType.completed);
+    await tester.pump();
+    expect(count, 2);
+  });
+
+  testWidgets('network headers and file source reach the plugin', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      source: const SmartVideoSource.network(
+        'https://example.org/clip.mp4',
+        headers: {'X-Test': 'sample'},
+      ),
+    );
+    expect(platform.sources.single.httpHeaders['X-Test'], 'sample');
+    expect(platform.sources.single.sourceType, DataSourceType.network);
+    await mount(tester, source: const SmartVideoSource.file('/tmp/clip.mp4'));
+    expect(platform.sources.last.sourceType, DataSourceType.file);
+    expect(platform.disposed, [0]);
+  });
+
+  testWidgets(
+    'invalid URL produces an actionable error without opening the plugin',
+    (tester) async {
+      var errors = 0;
+      await mount(
+        tester,
+        source: const SmartVideoSource.network('bad input'),
+        onError: () => errors++,
+      );
+      expect(platform.sources, isEmpty);
+      expect(errors, 1);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('bad input'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'loading, failure and retry restore the player without leaking details',
+    (tester) async {
+      platform.initialize = false;
+      await mount(tester);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      platform.fail();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('secret URL'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      platform.initialize = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+      expect(platform.disposed, [0]);
+      expect(find.byTooltip('Play'), findsOneWidget);
+    },
+  );
+
+  testWidgets('runtime failure releases playback and exposes retry', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tap(tester, 'Play');
+    platform.fail();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Retry'), findsOneWidget);
+    expect(platform.disposed, [0]);
+  });
+
+  testWidgets('stalled loads time out', (tester) async {
+    platform.initialize = false;
+    await mount(tester);
+    await tester.pump(const Duration(seconds: 31));
+    expect(find.text('Retry'), findsOneWidget);
+    expect(platform.disposed, [0]);
+  });
+
+  testWidgets('replacing a loading source ignores the old request', (
+    tester,
+  ) async {
+    platform.initialize = false;
+    var loads = 0;
+    await mount(tester, onReady: (_) => loads++);
+    await mount(
+      tester,
+      source: const SmartVideoSource.asset('next.mp4'),
+      onReady: (_) => loads++,
+    );
+    platform.ready(1);
+    await tester.pump();
+    await tester.pump();
+    expect(loads, 1);
+    expect(platform.disposed, [0]);
+    expect(find.byTooltip('Play'), findsOneWidget);
+  });
+
+  testWidgets(
+    'fullscreen and system back preserve one player and its position',
+    (tester) async {
+      await mount(tester);
+      final video = tester.element(find.byType(VideoPlayer));
+      await tap(tester, 'Forward 10 seconds');
+      await tap(tester, 'Fullscreen');
+      expect(tester.element(find.byType(VideoPlayer)), same(video));
+      expect(find.byTooltip('Exit fullscreen'), findsOneWidget);
+      expect(platform.sources, hasLength(1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Fullscreen'), findsOneWidget);
+      expect(platform.disposed, isEmpty);
+      expect(platform.position.inSeconds, 10);
+      expect(tester.element(find.byType(VideoPlayer)), same(video));
+    },
+  );
+
+  testWidgets('fullscreen removal disposes the controller and overlay', (
+    tester,
+  ) async {
+    await mount(tester);
+    await tap(tester, 'Fullscreen');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(platform.disposed, [0]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unknown duration hides the timeline, never divides by zero', (
+    tester,
+  ) async {
+    platform.duration = Duration.zero;
+    await mount(tester);
+    expect(find.byType(Slider), findsNothing);
+    expect(find.byTooltip('Play'), findsOneWidget);
+  });
+
+  testWidgets('controls hide during playback and are restored on tap', (
+    tester,
+  ) async {
+    await mount(tester, auto: true);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.byTooltip('Pause').hitTestable(), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byType(SmartVideoPlayer)));
+    await tester.pump(const Duration(milliseconds: 220));
+    await tap(tester, 'Pause');
+    expect(platform.playing, isFalse);
+  });
+
+  testWidgets(
+    'accessible navigation keeps controls visible and high contrast disables blur',
+    (tester) async {
+      await mount(tester, accessible: true, auto: true, contrast: true);
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byTooltip('Pause').hitTestable(), findsOneWidget);
+      await tap(tester, 'Pause');
+    },
+  );
+
+  testWidgets('narrow through wide layouts, large text, Khmer and RTL', (
+    tester,
+  ) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(1500, 900));
+    for (final width in <double>[160, 210, 240, 320, 390, 600, 1024, 1440]) {
+      await mount(tester, width: width, scale: 2.2, khmer: true, rtl: true);
+      expect(find.byTooltip(SmartVideoLabels.khmer.play), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('buffering while playing preserves pause and exits cleanly', (
+    tester,
+  ) async {
+    await mount(tester, auto: true);
+    platform.event(VideoEventType.bufferingStart);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tap(tester, 'Pause');
+    expect(platform.playing, isFalse);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('the app lifecycle only resumes previously playing video', (
+    tester,
+  ) async {
+    await mount(tester, auto: true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(platform.playing, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(platform.playing, isTrue);
+    await tap(tester, 'Pause');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(platform.playing, isFalse);
+  });
+
+  testWidgets(
+    'focused video has keyboard playback, mute and fullscreen shortcuts',
+    (tester) async {
+      await mount(tester);
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(SmartVideoPlayer)) + const Offset(24, 24),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(platform.playing, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.pump();
+      expect(platform.volume, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(platform.position.inSeconds, 10);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Exit fullscreen'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Fullscreen'), findsOneWidget);
+    },
+  );
+}

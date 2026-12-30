@@ -1,0 +1,9 @@
+/// Reusable, adaptive controls for Flutter's video_player.
+library;
+
+export 'package:video_player/video_player.dart'
+    show VideoPlayerController, VideoPlayerValue;
+
+export 'src/labels.dart';
+export 'src/player.dart' show SmartVideoPlayer;
+export 'src/source.dart' show SmartVideoSource;

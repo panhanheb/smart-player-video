@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# git-flow passes: tag, origin, branch. A failure stops the merge and the tag.
+set -e
+if [ "$(git symbolic-ref --short HEAD)" != "$3" ]; then
+  echo "Check out $3 before finishing it, so the right code is verified." >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Commit or remove local changes before finishing $3." >&2
+  exit 1
+fi
+if ! (cd "$(git rev-parse --show-toplevel)/example" && flutter pub get --enforce-lockfile >/dev/null); then
+  echo "example/pubspec.lock is out of date. Run tool/verify.sh $1 and commit the result." >&2
+  exit 1
+fi
+echo "Verifying $1 before tagging..."
+exec "$(git rev-parse --show-toplevel)/tool/verify.sh" "$1"

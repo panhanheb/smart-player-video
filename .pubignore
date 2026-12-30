@@ -1,0 +1,17 @@
+.dart_tool/
+.idea/
+build/
+coverage/
+.pub/
+pubspec.lock
+example/.dart_tool/
+example/.flutter-plugins*
+example/build/
+example/android/
+example/ios/
+example/macos/
+example/web/
+example/.idea/
+*.iml
+tool/
+RELEASING.md
