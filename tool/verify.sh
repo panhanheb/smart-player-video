@@ -33,10 +33,12 @@ check() {
   names+=("$name"); pids+=($!)
 }
 build_web() { cd example && flutter build web --no-pub; }
+test_example() { cd example && flutter test --no-pub; }
 
-check format dart format --output=none --set-exit-if-changed lib test example/lib
+check format dart format --output=none --set-exit-if-changed lib test example/lib example/test
 check analyze flutter analyze --no-pub
 check test flutter test --no-pub
+check test-example test_example
 check build-web build_web
 
 status=0

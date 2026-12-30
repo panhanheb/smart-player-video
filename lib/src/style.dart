@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/widgets.dart';
 
 /// Look of the player controls. Pick a preset, or create your own.
@@ -8,7 +10,7 @@ import 'package:flutter/widgets.dart';
 class SmartVideoStyle {
   const SmartVideoStyle({
     required this.name,
-    this.accent = const Color(0xffc6fc72),
+    this.accent = const Color(0xffc0fa72),
     this.foreground = const Color(0xffffffff),
     this.playColor = const Color(0xe81d222a),
     this.playGradient,
@@ -232,6 +234,41 @@ class SmartVideoStyle {
     shade: Color(0x4d000000),
     borderRadius: BorderRadius.all(Radius.circular(28)),
   );
+
+  /// Blend of two styles, used for animated style changes.
+  static SmartVideoStyle lerp(SmartVideoStyle a, SmartVideoStyle b, double t) {
+    if (t <= 0 || identical(a, b)) return a;
+    if (t >= 1) return b;
+    Color color(Color from, Color to) => Color.lerp(from, to, t)!;
+    double number(double from, double to) => lerpDouble(from, to, t)!;
+    // A plain fill is treated as a gradient of one color.
+    Gradient fill(SmartVideoStyle s) =>
+        s.playGradient ?? LinearGradient(colors: [s.playColor, s.playColor]);
+    return SmartVideoStyle(
+      name: b.name,
+      accent: color(a.accent, b.accent),
+      foreground: color(a.foreground, b.foreground),
+      playColor: color(a.playColor, b.playColor),
+      playGradient: a.playGradient == null && b.playGradient == null
+          ? null
+          : Gradient.lerp(fill(a), fill(b), t),
+      playForeground: color(a.playForeground, b.playForeground),
+      playBorder: color(a.playBorder, b.playBorder),
+      playRoundness: number(a.playRoundness, b.playRoundness),
+      glow: Color.lerp(a.glow, b.glow, t),
+      glass: b.glass,
+      toolbarColor: color(a.toolbarColor, b.toolbarColor),
+      toolbarForeground: color(a.toolbarForeground, b.toolbarForeground),
+      toolbarRadius: number(a.toolbarRadius, b.toolbarRadius),
+      floatingToolbar: b.floatingToolbar,
+      trackColor: color(a.trackColor, b.trackColor),
+      trackHeight: number(a.trackHeight, b.trackHeight),
+      squareTrack: b.squareTrack,
+      thumbRadius: number(a.thumbRadius, b.thumbRadius),
+      shade: color(a.shade, b.shade),
+      borderRadius: BorderRadius.lerp(a.borderRadius, b.borderRadius, t)!,
+    );
+  }
 
   /// Every preset, starting with the default.
   static const values = [

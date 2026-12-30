@@ -16,7 +16,7 @@ cd example
 flutter run -d chrome
 ```
 
-For a phone, run `flutter devices` and replace `chrome` with the device ID. The example includes Android, iOS, macOS and web projects. The bundled clip plays without a streaming service. Select **Open URL** to test a direct HTTPS media link.
+For a phone, run `flutter devices` and replace `chrome` with the device ID. The example includes Android, iOS, macOS and web projects. The bundled clip plays without a streaming service. Select **Open URL** to test a direct HTTPS media link. The example uses the Inter font under the SIL Open Font License, included in `example/assets/fonts`.
 
 ## Add to your app
 
@@ -74,7 +74,7 @@ Widget remoteVideo(String mediaUrl) {
   return SmartVideoPlayer(
     source: SmartVideoSource.network(mediaUrl),
     aspectRatio: 16 / 9,
-    labels: SmartVideoLabels.khmer,
+    labels: const SmartVideoLabels(play: 'Watch now'),
     onCompleted: () => debugPrint('Playback finished'),
     onError: () => debugPrint('Playback failed'),
   );
@@ -109,7 +109,8 @@ Use a readable filesystem path from your app’s storage or a file picker. The p
 | `glass` | From `style` | Blur behind the play button and a colored toolbar. High contrast and reduced motion disable the blur. |
 | `accentColor` | From `style` | Seek bar and progress indicators. |
 | `borderRadius` | From `style` | Inline corner radius. |
-| `labels` | English | Use `SmartVideoLabels.khmer` or provide custom messages and tooltips. |
+| `thumbnailBuilder` | Optional | Picture shown above the seek bar while scrubbing. See [Scrubbing pictures](#scrubbing-pictures). |
+| `labels` | English | Custom messages and tooltips, for your own wording or a translation. |
 | `onReady` | Optional | Receives the initialized controller for commands or observation. |
 | `onCompleted` | Optional | Fires when the playback state becomes completed, including a seek to the end. |
 | `onError` | Optional | Fires once per failed attempt. The overlay offers a retry. |
@@ -150,6 +151,18 @@ SmartVideoPlayer(
 
 Use any Flutter alignment, such as `topCenter`, `bottomCenter`, `centerLeft`, `centerRight` or a corner like `topLeft`. The video is never cropped, so it only moves where the player has free space: up and down in a tall player, left and right in a wide one. Fullscreen uses the same position. To place the whole player on a page, wrap it in an `Align` widget.
 
+### Scrubbing pictures
+
+```dart
+SmartVideoPlayer(
+  source: source,
+  thumbnailBuilder: (context, position) =>
+      Image.asset('assets/frames/${position.inSeconds}.jpg', fit: BoxFit.cover),
+)
+```
+
+The video plugin cannot extract frames, so supply your own pictures. Without a builder, or when it returns null, only the time is shown. The example uses one image that contains 16 frames.
+
 ### Styles
 
 ```dart
@@ -180,8 +193,10 @@ Set `accentColor`, `glass` or `borderRadius` on the player to override that part
 
 - Tap Play, Pause, Replay or either ten-second jump. Drag the slider to preview a time, then release to seek.
 - Choose a speed between 0.5× and 2×. Support varies by decoder. Mute and unmute switch between zero and full player volume.
+- Double tap the left or right side to jump ten seconds. Keep tapping to go further. A single tap on a side responds after a short wait for the second tap.
 - During playback, tap the video to reveal or hide controls. They fade after three seconds. Accessible navigation keeps them visible.
 - With the player surface focused, use Space for play or pause, left and right arrows for ten-second jumps, M for mute and F for fullscreen. Escape and system Back leave fullscreen.
+- Style changes, icons, button presses and fullscreen are animated. All of this is turned off when the system asks for reduced motion.
 - Fullscreen fills the app window and respects safe areas. It leaves OS orientation, system bars and browser window settings unchanged.
 - For a compact embedded preview, give the player at least 112 logical pixels of width. Very small layouts keep only essential controls. A width of 320 or more is recommended for the full toolbar.
 
@@ -208,6 +223,7 @@ dart format --output=none --set-exit-if-changed lib test example/lib
 flutter analyze
 flutter test
 cd example
+flutter test
 flutter build web
 ```
 

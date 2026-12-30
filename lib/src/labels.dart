@@ -1,5 +1,5 @@
-/// Tooltips, accessibility labels and status messages. Override individual
-/// messages or supply [SmartVideoLabels.khmer] for Khmer controls.
+/// Tooltips, accessibility labels and status messages. Override any of them to
+/// change the wording or translate the controls.
 class SmartVideoLabels {
   const SmartVideoLabels({
     this.play = 'Play',
@@ -21,27 +21,6 @@ class SmartVideoLabels {
     this.retry = 'Retry',
     this.controls = 'Show video controls',
   });
-
-  static const khmer = SmartVideoLabels(
-    play: 'ចាក់វីដេអូ',
-    pause: 'ផ្អាក',
-    replay: 'ចាក់ម្ដងទៀត',
-    back: 'ថយក្រោយ ១០ វិនាទី',
-    forward: 'ទៅមុខ ១០ វិនាទី',
-    mute: 'បិទសំឡេង',
-    unmute: 'បើកសំឡេង',
-    speed: 'ល្បឿនចាក់វីដេអូ',
-    quality: 'គុណភាពវីដេអូ',
-    qualityError: 'មិនអាចចាក់គុណភាពនេះបានទេ។',
-    enter: 'ពេញអេក្រង់',
-    exit: 'ចាកចេញពីអេក្រង់ពេញ',
-    seek: 'កំណត់ពេលចាក់',
-    loading: 'កំពុងផ្ទុកវីដេអូ',
-    buffering: 'កំពុងទាញយកទិន្នន័យ',
-    error: 'មិនអាចចាក់វីដេអូនេះបានទេ។',
-    retry: 'ព្យាយាមម្ដងទៀត',
-    controls: 'បង្ហាញប៊ូតុងបញ្ជាវីដេអូ',
-  );
 
   final String play, pause, replay, back, forward, mute, unmute, speed;
   final String quality, qualityError;
